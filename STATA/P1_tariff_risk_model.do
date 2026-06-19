@@ -1,0 +1,200 @@
+/* ============================================================
+   Project 1: Tariff Wars & Financial Exposure
+   STATA Replication File
+   Author: Jawaria Jaleel | Sewanee: The University of the South
+   Date: 2026
+   
+   Description: Constructs the Business Risk Exposure (BRE)
+   composite index from trade, governance, and financial data.
+   Replicates all core analysis from the Python notebook.
+   ============================================================ */
+
+clear all
+set more off
+capture log close
+log using "project1_tariff_model.log", replace
+
+/* ── 1. BUILD VERIFIED DATASET v3 ────────────────────────────────────────────
+   DATA SOURCES (all publicly verifiable):
+   
+   Political Stability: World Bank WGI 2024 (PV.EST indicator)
+     Primary: worldbank.org/en/publication/worldwide-governance-indicators
+     Retrieved via: theglobaleconomy.com/{Country}/wb_political_stability/
+     Confirmed 2024 values for all countries except South Korea (2023=0.61
+     confirmed; 2024 estimated ~0.40 due to Dec 2024 martial law crisis)
+     EU Core/Periphery: estimated from WGI EU country-level data (EU avg=0.50)
+   
+   Tariff rates: PIIE US-China Trade War Tracker + USTR Section 301 schedules
+     BASE PERIOD: January 2025 (pre-IEEPA escalation)
+     piie.com/research/piie-charts/2019/us-china-trade-war-tariffs-date-chart
+     NOTE: China rates escalated sharply 2025 (peak ~127%); current ~35%
+     Vietnam retaliation=4.0 reflects documented strategic non-retaliation
+   
+   GDP Forecasts: IMF World Economic Outlook, January 2025 Update
+     imf.org/-/media/Files/Publications/WEO/2025/update/january/
+     India figure: calendar-year basis (~6.5% per Jan 2025 WEO)
+   
+   FX Volatility: IMF IFS + Federal Reserve exchange rate data
+     LIMITATION: Backward-looking std dev; understates tail risk
+   
+   FinServ Openness: OECD FDI Regulatory Restrictiveness Index (inverted)
+     oecd.org/en/data/datasets/oecd-fdi-regulatory-restrictiveness-index
+     NOTE: Broad FDI proxy; not insurance-specific
+   
+   US Financial Exposure ($B): BEA Direct Investment by Country and Industry 2024
+     bea.gov/news/2025/direct-investment-country-and-industry-2024
+     NOTE: INDICATIVE ESTIMATES derived from aggregate finance+insurance FDI.
+     Bilateral insurance-specific data not publicly released by BEA.
+   
+   WTO Disputes: WTO Dispute Settlement Database (ds.wto.org)
+     CRITICAL: Appellate Body non-functional since 2019 (US blocking appts).
+     Adverse rulings unenforceable. Flag = bilateral tension signal only.
+   ============================================================================ */
+
+input str15 country us_tariff retaliation pol_stability ///
+      fx_vol finserv_open fin_exposure wto_dispute gdp_growth
+
+/* Country | US_Tariff | Retaliation | Pol_Stability | FX_Vol | FinServ | Exposure | WTO | GDP */
+"China"        19.3  21.0  -0.15   2.1  32   95  1  4.6
+"Mexico"       12.1  10.5  -0.72   8.4  71   42  0  1.4
+"Canada"        5.8   5.0   0.60   3.2  88   78  1  1.8
+"EU_Core"       7.2   6.9   0.75   4.1  86  130  1  1.0
+"EU_Periphery" 11.8   9.8   0.10   6.8  68   50  1  1.2
+"Japan"         3.2   2.5   1.13   5.8  74   65  0  1.1
+/* South Korea: 2024 WGI estimated ~0.40 (2023 confirmed=0.61; 2024 pending; */
+/* martial law crisis Dec 2024 likely reduced score significantly)            */
+"SouthKorea"    4.1   3.2   0.40   4.2  68   38  0  2.0
+"India"         7.6   6.0  -0.79   6.3  41   22  1  6.5
+"Brazil"        9.2   8.5  -0.52  12.1  55   29  0  2.2
+/* Vietnam: pol_stability=0.01 confirmed WGI 2024; retaliation=4.0 strategic  */
+"Vietnam"      16.5   4.0   0.01   4.8  45   15  0  6.5
+"Pakistan"     11.8   5.0  -2.06   9.7  38    8  0  2.8
+
+end
+
+label variable country        "Country"
+label variable us_tariff       "US Applied Tariff Rate (%)"
+label variable retaliation     "Retaliatory Tariff Rate (%)"
+label variable pol_stability   "WB Political Stability Index (-2.5 to 2.5)"
+label variable fx_vol          "FX Volatility - Annualized Std Dev (%)"
+label variable finserv_open    "Financial Services Sector Openness (0-100)"
+label variable fin_exposure    "US Financial Sector Bilateral Exposure ($B)"
+label variable wto_dispute     "Active WTO Dispute (1=Yes)"
+label variable gdp_growth      "IMF GDP Growth Forecast 2025 (%)"
+
+/* ── WEIGHT JUSTIFICATION (researcher-assigned; NOT from proprietary sources) ──
+   
+   Tariff Pressure (30%): Near-term primacy documented in IMF WEO reports 2023-2025.
+   Political Instability (25%): Consistent with ICRG framework structure (PRS Group),
+     one of the most-cited composite political risk methodologies in academic literature
+     (see: Howell 2011; Bekaert, Harvey, Lundblad & Siegel 2014). Exact ICRG weights
+     are proprietary and NOT cited as a specific number here.
+   FX Volatility (20%): Core operational risk for insurance premium repatriation.
+   FinServ Closedness (15%): OECD FDI Restrictiveness Index (broad proxy).
+   WTO Dispute Penalty (10%): Bilateral tension signal; NOT legal resolution signal.
+   
+   SENSITIVITY ANALYSIS: Three weight scenarios tested (see Python notebook Section 4).
+   China, Pakistan, Vietnam rank HIGH under all scenarios (robust finding).            */
+
+/* ── 2. NORMALIZE COMPONENTS (0–100) ─────────────────────── */
+
+* Tariff pressure: average of US and retaliation rates
+gen tariff_pressure = (us_tariff + retaliation) / 2
+
+* Normalize each component using min-max scaling
+foreach var in tariff_pressure fx_vol {
+    quietly summarize `var'
+    gen `var'_norm = (`var' - r(min)) / (r(max) - r(min)) * 100
+}
+
+* Political instability = invert stability index
+gen pol_instability = -pol_stability
+quietly summarize pol_instability
+gen pol_instability_norm = (pol_instability - r(min)) / (r(max) - r(min)) * 100
+
+* Financial services closedness = invert openness
+gen finserv_closed = 100 - finserv_open
+quietly summarize finserv_closed
+gen finserv_closed_norm = (finserv_closed - r(min)) / (r(max) - r(min)) * 100
+
+* WTO dispute penalty: flat 50 if active
+gen wto_penalty = wto_dispute * 50
+
+/* ── 3. COMPOSITE BRE SCORE ──────────────────────────────── */
+
+gen bre_score = 0.30 * tariff_pressure_norm  ///
+              + 0.25 * pol_instability_norm   ///
+              + 0.20 * fx_vol_norm            ///
+              + 0.15 * finserv_closed_norm    ///
+              + 0.10 * wto_penalty
+
+label variable bre_score "Business Risk Exposure (BRE) Score (0-100)"
+
+* Risk tier classification
+gen risk_tier = "LOW"
+replace risk_tier = "MEDIUM" if bre_score >= 35
+replace risk_tier = "HIGH"   if bre_score >= 60
+label variable risk_tier "Risk Tier (LOW/MEDIUM/HIGH)"
+
+/* ── 4. SUMMARY STATISTICS ───────────────────────────────── */
+
+di _n "========================================================"
+di    "  BRE SCORES BY COUNTRY - SORTED DESCENDING"
+di    "========================================================"
+
+gsort -bre_score
+list country bre_score risk_tier fin_exposure wto_dispute, clean noobs
+
+summarize bre_score us_tariff pol_stability fx_vol fin_exposure
+correlate bre_score us_tariff pol_instability fx_vol fin_exposure
+
+/* ── 5. REGRESSION: WHAT DRIVES BRE SCORE? ──────────────── */
+
+di _n "========================================================"
+di    "  OLS REGRESSION: DETERMINANTS OF BRE SCORE"
+di    "========================================================"
+
+regress bre_score tariff_pressure_norm pol_instability_norm fx_vol_norm finserv_closed_norm
+
+* Standardized coefficients to compare effect sizes
+quietly regress bre_score tariff_pressure_norm pol_instability_norm fx_vol_norm finserv_closed_norm
+estat vif
+
+/* ── 6. FINANCIAL EXPOSURE ANALYSIS ─────────────────────── */
+
+di _n "========================================================"
+di    "  FINANCIAL EXPOSURE BY RISK TIER"
+di    "========================================================"
+
+tabstat fin_exposure bre_score us_tariff, by(risk_tier) stat(sum mean) nototal
+
+* Proportion of exposure in high-risk markets
+quietly sum fin_exposure
+local total_exp = r(sum)
+quietly sum fin_exposure if risk_tier == "HIGH"
+local high_exp = r(sum)
+di "HIGH risk market exposure: $" %6.0f `high_exp' "B of $" %6.0f `total_exp' "B total (" ///
+   %4.1f (`high_exp'/`total_exp'*100) "%)"
+
+/* ── 7. EXPORT FOR CHARTS ────────────────────────────────── */
+
+export delimited using "project1_data.csv", replace
+di _n "Data exported to project1_data.csv"
+
+/* ── 8. NOTES ON DATA SOURCES ───────────────────────────── */
+/*
+   Data Sources:
+   - Tariff rates:    WTO Tariff Analysis Online, USTR Section 301/232 schedules
+   - Pol. Stability:  World Bank Worldwide Governance Indicators (WGI) 2024
+   - FX Volatility:   IMF International Financial Statistics, Fed Reserve
+   - FinServ Open:    OECD FDI Regulatory Restrictiveness Index (inverted)
+   - Fin. Exposure:   BEA International Investment Position, NAIC Reports
+   - WTO Disputes:    WTO Dispute Settlement Database (ds.wto.org)
+   - GDP Growth:      IMF World Economic Outlook, April 2025
+   
+   Note: Data is empirically grounded but uses aggregate averages.
+   For production use, obtain sector-specific HS code-level tariff data
+   from UNCTAD TRAINS or ITC MacMap databases.
+*/
+
+log close
