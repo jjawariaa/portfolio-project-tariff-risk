@@ -1,11 +1,11 @@
 # Tariff Wars & Financial Exposure
 ### A Geopolitical Risk Model for US Insurance & Financial Services Firms
 
-**Author:** Jawaria Jaleel · Sewanee: The University of the South, Class of 2027  
-**Majors:** Econometrics · Philosophy, Politics & Economics  
+**Author:** Jawaria Jaleel, Sewanee: The University of the South, Class of 2027  
+**Majors:** Econometrics & Philosophy, Politics & Economics  
 **Minor:** Data Science & Business Studies  
-**Tools:** Python · STATA · JavaScript  
-**Model Version:** v3.0 · June 2026  
+**Tools:** Python, STATA, JavaScript  
+**Model Version:** v3.0 June 2026  
 **Portfolio Project:** 1 of 12
 
 ---
